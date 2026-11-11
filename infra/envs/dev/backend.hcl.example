@@ -1,0 +1,6 @@
+# Copy to backend.hcl and set the bucket name printed by infra/bootstrap.
+bucket       = "sri-tfstate-<ACCOUNT_ID>"
+key          = "dev/terraform.tfstate"
+region       = "eu-north-1"
+use_lockfile = true
+encrypt      = true

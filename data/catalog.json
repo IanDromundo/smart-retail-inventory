@@ -1,0 +1,23 @@
+{
+  "stores": [
+    {"store_id": "S01", "name": "Barcelona Centre", "weight": 1.4},
+    {"store_id": "S02", "name": "Barcelona Diagonal", "weight": 1.0},
+    {"store_id": "S03", "name": "Madrid Sol", "weight": 1.3},
+    {"store_id": "S04", "name": "Valencia Port", "weight": 0.8},
+    {"store_id": "S05", "name": "Sevilla Nervion", "weight": 0.6}
+  ],
+  "products": [
+    {"product_id": "P001", "name": "Whole milk 1L", "price": 1.15, "popularity": 10, "initial_stock": 300, "reorder_point": 80, "target_stock": 300},
+    {"product_id": "P002", "name": "White bread loaf", "price": 1.40, "popularity": 9, "initial_stock": 250, "reorder_point": 70, "target_stock": 250},
+    {"product_id": "P003", "name": "Free-range eggs x12", "price": 2.95, "popularity": 7, "initial_stock": 200, "reorder_point": 50, "target_stock": 200},
+    {"product_id": "P004", "name": "Bananas 1kg", "price": 1.69, "popularity": 8, "initial_stock": 220, "reorder_point": 60, "target_stock": 220},
+    {"product_id": "P005", "name": "Olive oil 1L", "price": 8.90, "popularity": 4, "initial_stock": 120, "reorder_point": 30, "target_stock": 120},
+    {"product_id": "P006", "name": "Still water 6x1.5L", "price": 2.40, "popularity": 8, "initial_stock": 260, "reorder_point": 70, "target_stock": 260},
+    {"product_id": "P007", "name": "Ground coffee 250g", "price": 3.75, "popularity": 5, "initial_stock": 150, "reorder_point": 40, "target_stock": 150},
+    {"product_id": "P008", "name": "Pasta 500g", "price": 0.95, "popularity": 6, "initial_stock": 200, "reorder_point": 50, "target_stock": 200},
+    {"product_id": "P009", "name": "Tomato sauce 400g", "price": 1.25, "popularity": 5, "initial_stock": 180, "reorder_point": 45, "target_stock": 180},
+    {"product_id": "P010", "name": "Greek yogurt x4", "price": 2.10, "popularity": 6, "initial_stock": 180, "reorder_point": 45, "target_stock": 180},
+    {"product_id": "P011", "name": "Laundry detergent 2L", "price": 7.50, "popularity": 2, "initial_stock": 90, "reorder_point": 20, "target_stock": 90},
+    {"product_id": "P012", "name": "Toilet paper x12", "price": 4.80, "popularity": 4, "initial_stock": 140, "reorder_point": 35, "target_stock": 140}
+  ]
+}
