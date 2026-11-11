@@ -20,6 +20,10 @@ resource "aws_s3_bucket_public_access_block" "lake" {
   restrict_public_buckets = true
 }
 
+# Accepted risk (Trivy AWS-0132): the lake is encrypted with S3-managed keys
+# (SSE-S3) and holds simulated sales only. A customer-managed KMS key would add
+# cost and key policies for every reader (Athena, SageMaker, Firehose).
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "lake" {
   bucket = aws_s3_bucket.lake.id
   rule {

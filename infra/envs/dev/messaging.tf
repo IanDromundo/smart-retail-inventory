@@ -4,6 +4,9 @@
 #   stock_updated   -> shortage queue  -> alert + restock task
 #   sale, rejected  -> history queue   -> sales record
 
+# Accepted risk (Trivy AWS-0136): the topic is encrypted with the AWS-managed
+# SNS key. A customer-managed key is not worth its cost and key policy here.
+#trivy:ignore:AWS-0136
 resource "aws_sns_topic" "events" {
   name              = "${local.prefix}-events"
   kms_master_key_id = "alias/aws/sns"
@@ -12,6 +15,9 @@ resource "aws_sns_topic" "events" {
 # Human-facing notifications: shortage alerts and CloudWatch alarms.
 # Not encrypted with the AWS-managed key because CloudWatch alarms cannot
 # publish to a topic that uses it; use a customer-managed key to encrypt it.
+# Accepted risk (Trivy AWS-0095): messages are "stock is low" notices and alarm
+# names, with no personal or payment data.
+#trivy:ignore:AWS-0095
 resource "aws_sns_topic" "alerts" {
   name = "${local.prefix}-alerts"
 }

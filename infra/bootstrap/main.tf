@@ -34,6 +34,10 @@ resource "aws_s3_bucket_versioning" "state" {
   }
 }
 
+# Accepted risk (Trivy AWS-0132): the bucket is encrypted with S3-managed keys
+# (SSE-S3). A customer-managed KMS key would add about 1 USD per month and key
+# policies to maintain, for no practical gain in a course project.
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
   bucket = aws_s3_bucket.state.id
   rule {
