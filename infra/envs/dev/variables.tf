@@ -28,3 +28,9 @@ variable "cors_allowed_origins" {
 locals {
   prefix = "${var.project}-${var.environment}"
 }
+
+variable "enable_firehose" {
+  type        = bool
+  default     = false
+  description = "Stream events to the data lake through Amazon Data Firehose. Needs the Paid plan in the new AWS experience."
+}

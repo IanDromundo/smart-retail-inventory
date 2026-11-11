@@ -67,6 +67,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "lake" {
 }
 
 # --- Firehose: SNS -> S3 ----------------------------------------------------
+# Amazon Data Firehose is only available on the Paid plan of the new AWS
+# experience, so it is off by default. Turn it on with -var enable_firehose=true
+# once the project is upgraded. Without it, the lake bucket, Glue table and
+# Athena still work with data uploaded directly (simulator backfill + aws s3 sync).
 
 data "aws_iam_policy_document" "firehose_assume" {
   statement {
@@ -79,6 +83,8 @@ data "aws_iam_policy_document" "firehose_assume" {
 }
 
 data "aws_iam_policy_document" "firehose" {
+  count = var.enable_firehose ? 1 : 0
+
   statement {
     actions   = ["s3:PutObject", "s3:AbortMultipartUpload"]
     resources = ["${aws_s3_bucket.lake.arn}/raw/*", "${aws_s3_bucket.lake.arn}/errors/*"]
@@ -89,32 +95,42 @@ data "aws_iam_policy_document" "firehose" {
   }
   statement {
     actions   = ["logs:PutLogEvents"]
-    resources = ["${aws_cloudwatch_log_group.firehose.arn}:*"]
+    resources = ["${aws_cloudwatch_log_group.firehose[0].arn}:*"]
   }
 }
 
 resource "aws_iam_role" "firehose" {
+  count = var.enable_firehose ? 1 : 0
+
   name               = "${local.prefix}-firehose-role"
   assume_role_policy = data.aws_iam_policy_document.firehose_assume.json
 }
 
 resource "aws_iam_role_policy" "firehose" {
+  count = var.enable_firehose ? 1 : 0
+
   name   = "write-lake"
-  role   = aws_iam_role.firehose.id
-  policy = data.aws_iam_policy_document.firehose.json
+  role   = aws_iam_role.firehose[0].id
+  policy = data.aws_iam_policy_document.firehose[0].json
 }
 
 resource "aws_cloudwatch_log_group" "firehose" {
+  count = var.enable_firehose ? 1 : 0
+
   name              = "/aws/firehose/${local.prefix}-sales"
   retention_in_days = 14
 }
 
 resource "aws_cloudwatch_log_stream" "firehose" {
+  count = var.enable_firehose ? 1 : 0
+
   name           = "delivery"
-  log_group_name = aws_cloudwatch_log_group.firehose.name
+  log_group_name = aws_cloudwatch_log_group.firehose[0].name
 }
 
 resource "aws_kinesis_firehose_delivery_stream" "sales" {
+  count = var.enable_firehose ? 1 : 0
+
   name        = "${local.prefix}-sales"
   destination = "extended_s3"
 
@@ -123,7 +139,7 @@ resource "aws_kinesis_firehose_delivery_stream" "sales" {
   }
 
   extended_s3_configuration {
-    role_arn            = aws_iam_role.firehose.arn
+    role_arn            = aws_iam_role.firehose[0].arn
     bucket_arn          = aws_s3_bucket.lake.arn
     prefix              = "raw/sales/dt=!{timestamp:yyyy-MM-dd}/"
     error_output_prefix = "errors/sales/!{firehose:error-output-type}/dt=!{timestamp:yyyy-MM-dd}/"
@@ -133,8 +149,8 @@ resource "aws_kinesis_firehose_delivery_stream" "sales" {
 
     cloudwatch_logging_options {
       enabled         = true
-      log_group_name  = aws_cloudwatch_log_group.firehose.name
-      log_stream_name = aws_cloudwatch_log_stream.firehose.name
+      log_group_name  = aws_cloudwatch_log_group.firehose[0].name
+      log_stream_name = aws_cloudwatch_log_stream.firehose[0].name
     }
   }
 }
@@ -150,28 +166,36 @@ data "aws_iam_policy_document" "sns_firehose_assume" {
 }
 
 data "aws_iam_policy_document" "sns_firehose" {
+  count = var.enable_firehose ? 1 : 0
+
   statement {
     actions   = ["firehose:PutRecord", "firehose:PutRecordBatch"]
-    resources = [aws_kinesis_firehose_delivery_stream.sales.arn]
+    resources = [aws_kinesis_firehose_delivery_stream.sales[0].arn]
   }
 }
 
 resource "aws_iam_role" "sns_firehose" {
+  count = var.enable_firehose ? 1 : 0
+
   name               = "${local.prefix}-sns-firehose-role"
   assume_role_policy = data.aws_iam_policy_document.sns_firehose_assume.json
 }
 
 resource "aws_iam_role_policy" "sns_firehose" {
+  count = var.enable_firehose ? 1 : 0
+
   name   = "put-records"
-  role   = aws_iam_role.sns_firehose.id
-  policy = data.aws_iam_policy_document.sns_firehose.json
+  role   = aws_iam_role.sns_firehose[0].id
+  policy = data.aws_iam_policy_document.sns_firehose[0].json
 }
 
 resource "aws_sns_topic_subscription" "lake" {
+  count = var.enable_firehose ? 1 : 0
+
   topic_arn             = aws_sns_topic.events.arn
   protocol              = "firehose"
-  endpoint              = aws_kinesis_firehose_delivery_stream.sales.arn
-  subscription_role_arn = aws_iam_role.sns_firehose.arn
+  endpoint              = aws_kinesis_firehose_delivery_stream.sales[0].arn
+  subscription_role_arn = aws_iam_role.sns_firehose[0].arn
   raw_message_delivery  = true
   filter_policy         = jsonencode({ event_type = ["sale", "sale_rejected", "restock"] })
 

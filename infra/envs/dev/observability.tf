@@ -20,7 +20,7 @@ resource "aws_cloudwatch_dashboard" "main" {
   dashboard_name = "${local.prefix}-overview"
 
   dashboard_body = jsonencode({
-    widgets = [
+    widgets = concat([
       {
         type = "metric", x = 0, y = 0, width = 8, height = 6
         properties = {
@@ -160,6 +160,7 @@ resource "aws_cloudwatch_dashboard" "main" {
           ]
         }
       },
+      ], var.enable_firehose ? [
       {
         type = "metric", x = 16, y = 24, width = 8, height = 6
         properties = {
@@ -168,12 +169,12 @@ resource "aws_cloudwatch_dashboard" "main" {
           stat   = "Sum"
           period = 60
           metrics = [
-            ["AWS/Firehose", "IncomingRecords", "DeliveryStreamName", aws_kinesis_firehose_delivery_stream.sales.name],
-            ["AWS/Firehose", "DeliveryToS3.Records", "DeliveryStreamName", aws_kinesis_firehose_delivery_stream.sales.name],
+            ["AWS/Firehose", "IncomingRecords", "DeliveryStreamName", aws_kinesis_firehose_delivery_stream.sales[0].name],
+            ["AWS/Firehose", "DeliveryToS3.Records", "DeliveryStreamName", aws_kinesis_firehose_delivery_stream.sales[0].name],
           ]
         }
       },
-    ]
+    ] : [])
   })
 }
 

@@ -31,7 +31,7 @@ Every queue has a dead-letter queue and two alarms. Every Lambda has its own IAM
 | Dashboard API and web page (manager / warehouse views) | done, no login yet |
 | CloudWatch dashboard, DLQ and backlog alarms, X-Ray tracing | done |
 | Terraform modules, remote state, CI checks | done |
-| Data lake: Firehose to S3, Glue table, Athena workgroup and saved queries | done, not yet run on AWS |
+| Data lake: Firehose to S3, Glue table, Athena workgroup and saved queries | done, not yet run on AWS; Firehose off by default (Paid plan only) |
 | Demand forecast: DeepAR training + batch forecast, scored against a naive baseline | done, SageMaker calls not yet run on AWS |
 | Forecast-driven reorder point, restock quantity and days of cover | done |
 | Unusual-demand detection (daily sales vs forecast P90) | done |
@@ -84,6 +84,8 @@ terraform -chdir=infra/envs/dev init -backend-config=backend.hcl
 ```bash
 terraform -chdir=infra/envs/dev apply -var alert_email=you@example.com
 ```
+
+Amazon Data Firehose (live streaming of events into the data lake) is only available on the Paid plan of the new AWS experience, so it is off by default. The lake bucket, Glue table and Athena still work with the backfill uploaded by `aws s3 sync` (see Forecast). After the project is upgraded, add `-var enable_firehose=true` to the apply command.
 
 4. Load the catalog:
 
