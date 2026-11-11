@@ -3,8 +3,8 @@
 How to bring the system up, run the demo, and take it down again.
 Run every command in your Mac's **Terminal** app, from the `smart-retail-inventory` folder.
 
-Measured on 11 Nov 2026 (before login and the EC2 simulator were added): deploy about
-1.5 minutes, teardown about 4 minutes. Expect a little longer now.
+Measured on 11 Nov 2026 with login and the EC2 simulator: deploy about 2 minutes,
+teardown about 3 minutes (120 resources).
 
 ## 0. Once per Terminal window
 
