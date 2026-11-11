@@ -28,6 +28,12 @@ variable "lambda_timeout" {
   default = 10
 }
 
+variable "max_concurrency" {
+  type        = number
+  default     = 2
+  description = "Most parallel copies of the consumer Lambda (minimum 2)"
+}
+
 variable "max_receive_count" {
   type    = number
   default = 3
@@ -102,6 +108,14 @@ resource "aws_lambda_event_source_mapping" "main" {
   function_name           = var.lambda_arn
   batch_size              = 10
   function_response_types = ["ReportBatchItemFailures"]
+
+  # Cap the parallel copies of this consumer. A new account runs at most 10
+  # Lambda functions at once; without a cap the consumers crowd out the
+  # function that receives sales (503s), and many parallel writers to one
+  # product collide in DynamoDB.
+  scaling_config {
+    maximum_concurrency = var.max_concurrency
+  }
 
   depends_on = [aws_iam_role_policy.consume]
 }

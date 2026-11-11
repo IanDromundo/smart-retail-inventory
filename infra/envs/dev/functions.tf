@@ -25,6 +25,7 @@ module "ingest_fn" {
   environment = {
     EVENTS_TOPIC_ARN = aws_sns_topic.events.arn
     INVENTORY_TABLE  = aws_dynamodb_table.inventory.name
+    SALES_API_KEY    = random_password.sales_api_key.result
   }
 }
 
@@ -130,6 +131,11 @@ data "aws_iam_policy_document" "api" {
     resources = [aws_dynamodb_table.tasks.arn]
   }
   statement {
+    sid       = "SnoozeAfterReject"
+    actions   = ["dynamodb:UpdateItem"]
+    resources = [aws_dynamodb_table.inventory.arn]
+  }
+  statement {
     actions   = ["sns:Publish"]
     resources = [aws_sns_topic.events.arn]
   }
@@ -140,11 +146,19 @@ module "api_fn" {
   name        = "${local.prefix}-api"
   source_dir  = "${local.services_dir}/api"
   policy_json = data.aws_iam_policy_document.api.json
+  # The dashboard page is served by this function at GET /.
+  extra_files = {
+    "index.html" = "${path.module}/../../../frontend/index.html"
+  }
   environment = {
-    EVENTS_TOPIC_ARN = aws_sns_topic.events.arn
-    INVENTORY_TABLE  = aws_dynamodb_table.inventory.name
-    SALES_TABLE      = aws_dynamodb_table.sales.name
-    TASKS_TABLE      = aws_dynamodb_table.tasks.name
-    FORECAST_TABLE   = aws_dynamodb_table.forecast.name
+    EVENTS_TOPIC_ARN    = aws_sns_topic.events.arn
+    INVENTORY_TABLE     = aws_dynamodb_table.inventory.name
+    SALES_TABLE         = aws_dynamodb_table.sales.name
+    TASKS_TABLE         = aws_dynamodb_table.tasks.name
+    FORECAST_TABLE      = aws_dynamodb_table.forecast.name
+    AUTH_REQUIRED       = "true"
+    COGNITO_REGION      = var.region
+    USER_POOL_CLIENT_ID = aws_cognito_user_pool_client.dashboard.id
+    SNOOZE_SECONDS      = tostring(var.reject_snooze_seconds)
   }
 }

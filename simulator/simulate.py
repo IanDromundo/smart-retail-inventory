@@ -7,6 +7,9 @@
   Demo scenario, 100 purchases of one product in one store:
     python3 simulate.py burst --api https://... --store S01 --product P001 --count 100
 
+  The sales endpoint needs the API key: pass --api-key or set SALES_API_KEY.
+  Requests refused with 429 or 503 (throttling) are retried, as a real till would.
+
   History for the forecast model (writes files, then upload them to the lake):
     python3 simulate.py backfill --days 365 --out backfill
     aws s3 sync backfill s3://<lake-bucket>/
@@ -15,6 +18,7 @@ import argparse
 import gzip
 import json
 import math
+import os
 import random
 import sys
 import time
@@ -41,22 +45,35 @@ def pick_sale(catalog, rng):
     return {"store_id": store["store_id"], "product_id": product["product_id"], "quantity": quantity}
 
 
-def post_sale(api, sale):
+RETRY_STATUSES = (429, 503)  # throttled: safe to retry, the transaction id stays the same
+
+
+def sale_headers(api_key=None):
+    headers = {"content-type": "application/json"}
+    key = api_key or os.environ.get("SALES_API_KEY")
+    if key:
+        headers["x-api-key"] = key
+    return headers
+
+
+def post_sale(api, sale, api_key=None, retries=4, sleep=time.sleep):
     """POST one sale. Returns the HTTP status code (0 on network failure)."""
-    body = {**sale, "transaction_id": str(uuid.uuid4())}
-    request = urllib.request.Request(
-        f"{api.rstrip('/')}/sales",
-        data=json.dumps(body).encode(),
-        headers={"content-type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=10) as resp:
-            return resp.status
-    except urllib.error.HTTPError as exc:
-        return exc.code
-    except (urllib.error.URLError, TimeoutError):
-        return 0
+    data = json.dumps({**sale, "transaction_id": str(uuid.uuid4())}).encode()
+    status = 0
+    for attempt in range(retries + 1):
+        request = urllib.request.Request(
+            f"{api.rstrip('/')}/sales", data=data, headers=sale_headers(api_key), method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=10) as resp:
+                status = resp.status
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+        except (urllib.error.URLError, TimeoutError):
+            status = 0
+        if status not in RETRY_STATUSES or attempt == retries:
+            break
+        sleep(0.2 * 2 ** attempt + random.random() * 0.2)
+    return status
 
 
 def summarise(statuses, seconds):
@@ -73,7 +90,7 @@ def run_live(args):
     interval = 1.0 / args.rate
     while time.time() - start < args.duration:
         tick = time.time()
-        statuses.append(post_sale(args.api, pick_sale(catalog, rng)))
+        statuses.append(post_sale(args.api, pick_sale(catalog, rng), args.api_key))
         if len(statuses) % 20 == 0:
             print(f"  {len(statuses)} sales sent")
         time.sleep(max(0.0, interval - (time.time() - tick)))
@@ -84,7 +101,7 @@ def run_burst(args):
     sale = {"store_id": args.store, "product_id": args.product, "quantity": args.quantity}
     start = time.time()
     with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-        statuses = list(pool.map(lambda _: post_sale(args.api, sale), range(args.count)))
+        statuses = list(pool.map(lambda _: post_sale(args.api, sale, args.api_key), range(args.count)))
     return summarise(statuses, time.time() - start)
 
 
@@ -160,6 +177,7 @@ def main(argv=None):
     live.add_argument("--rate", type=float, default=2.0, help="sales per second")
     live.add_argument("--duration", type=int, default=60, help="seconds")
     live.add_argument("--seed", type=int, default=None)
+    live.add_argument("--api-key", default=None, help="sales API key (default: $SALES_API_KEY)")
     live.set_defaults(func=run_live)
 
     burst = sub.add_parser("burst", help="many purchases of one product")
@@ -168,7 +186,8 @@ def main(argv=None):
     burst.add_argument("--product", required=True)
     burst.add_argument("--count", type=int, default=100)
     burst.add_argument("--quantity", type=int, default=1)
-    burst.add_argument("--concurrency", type=int, default=10)
+    burst.add_argument("--concurrency", type=int, default=4)
+    burst.add_argument("--api-key", default=None, help="sales API key (default: $SALES_API_KEY)")
     burst.set_defaults(func=run_burst)
 
     backfill = sub.add_parser("backfill", help="generate sales history files for the data lake")

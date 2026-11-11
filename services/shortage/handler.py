@@ -20,17 +20,31 @@ ALERTS_TOPIC_ARN = os.environ.get("ALERTS_TOPIC_ARN", "")
 # Demand is "unusual" when a day's sales exceed the forecast's 90th percentile
 # by this factor. P90 alone would flag one normal day in ten.
 ANOMALY_FACTOR = float(os.environ.get("ANOMALY_FACTOR", "1.5"))
+# Without a forecast: unusual when more than this share of a full shelf
+# (target_stock) is sold in one day. 0 switches the rule off.
+SPIKE_SHARE = float(os.environ.get("SPIKE_SHARE", "0.5"))
 
 OPEN_ALERT, CLEAR_ALERT, NO_ACTION = "open_alert", "clear_alert", "no_action"
 
 
-def decide(stock, reorder_point, alert_state):
-    """Pure decision: what to do given the current level and alert state."""
+def decide(stock, reorder_point, alert_state, snoozed=False):
+    """Pure decision: what to do given the current level and alert state.
+
+    A manager who rejects a restock task snoozes the product: no new alert is
+    opened until the snooze ends or the stock recovers.
+    """
     if stock <= reorder_point and alert_state != "LOW":
-        return OPEN_ALERT
-    if stock > reorder_point and alert_state == "LOW":
+        return NO_ACTION if snoozed else OPEN_ALERT
+    if stock > reorder_point and alert_state in ("LOW", "SNOOZED"):
         return CLEAR_ALERT
     return NO_ACTION
+
+
+def is_snoozed(item, now=None):
+    if item.get("alert_state", {}).get("S") != "SNOOZED":
+        return False
+    until = float(item.get("snooze_until", {}).get("N", "0"))
+    return (time.time() if now is None else now) < until
 
 
 def recommended_quantity(stock, target_stock):
@@ -44,6 +58,21 @@ def is_unusual_demand(sold_today, demand_p90, factor=None):
     if not sold_today or not demand_p90 or demand_p90 <= 0:
         return False
     return sold_today > demand_p90 * factor
+
+
+def unusual_threshold(item):
+    """(units, basis): sales in one day above `units` count as unusual demand.
+
+    With a forecast the basis is its 90th percentile; without one, a share of
+    the full shelf, so the alert also works before any forecast has run.
+    """
+    p90 = float(item.get("demand_p90", {}).get("N", "0"))
+    if p90 > 0:
+        return p90 * ANOMALY_FACTOR, "forecast"
+    target = float(item.get("target_stock", {}).get("N", "0"))
+    if target > 0 and SPIKE_SHARE > 0:
+        return target * SPIKE_SHARE, "shelf"
+    return None, None
 
 
 def days_of_cover(stock, forecast_daily):
@@ -120,19 +149,19 @@ def clear_alert(store_id, product_id):
         dynamodb.update_item(
             TableName=INVENTORY_TABLE,
             Key={"store_id": {"S": store_id}, "product_id": {"S": product_id}},
-            UpdateExpression="SET alert_state = :ok",
-            ConditionExpression="alert_state = :low",
-            ExpressionAttributeValues={":ok": {"S": "OK"}, ":low": {"S": "LOW"}},
+            UpdateExpression="SET alert_state = :ok REMOVE snooze_until",
+            ConditionExpression="alert_state IN (:low, :snoozed)",
+            ExpressionAttributeValues={":ok": {"S": "OK"}, ":low": {"S": "LOW"},
+                                       ":snoozed": {"S": "SNOOZED"}},
         )
     except dynamodb.exceptions.ConditionalCheckFailedException:
         pass
 
 
-def flag_unusual_demand(item, event):
+def flag_unusual_demand(item, event, threshold, basis):
     """Raise one "unusual demand" alert per product per day."""
     store_id, product_id, date = event["store_id"], event["product_id"], event["date"]
     sold = int(event["sold_today"])
-    p90 = float(item["demand_p90"]["N"])
     try:
         dynamodb.update_item(
             TableName=INVENTORY_TABLE,
@@ -148,11 +177,21 @@ def flag_unusual_demand(item, event):
         TopicArn=ALERTS_TOPIC_ARN,
         Subject=f"Unusual demand: {name} at {store_id}"[:100],
         Message=(f"{name} ({product_id}) at store {store_id} has sold {sold} units today.\n"
-                 f"The forecast expected at most about {p90:.0f} (90th percentile)."),
+                 + unusual_reason(item, basis)),
     )
     emit_metric("DemandAnomalies", store_id)
     print(json.dumps({"level": "INFO", "msg": "unusual demand", "store_id": store_id,
-                      "product_id": product_id, "sold_today": sold, "demand_p90": p90}))
+                      "product_id": product_id, "sold_today": sold,
+                      "threshold": threshold, "basis": basis}))
+
+
+def unusual_reason(item, basis):
+    if basis == "forecast":
+        p90 = float(item["demand_p90"]["N"])
+        return f"The forecast expected at most about {p90:.0f} (90th percentile)."
+    target = int(float(item["target_stock"]["N"]))
+    return (f"That is more than {SPIKE_SHARE:.0%} of a full shelf ({target} units) in one day. "
+            "No forecast is available yet, so this simple rule applies.")
 
 
 def process(event):
@@ -169,15 +208,17 @@ def process(event):
     if not item:
         return
     stock = int(item["stock"]["N"])
-    action = decide(stock, int(item["reorder_point"]["N"]), item.get("alert_state", {}).get("S", "OK"))
+    action = decide(stock, int(item["reorder_point"]["N"]), item.get("alert_state", {}).get("S", "OK"),
+                    snoozed=is_snoozed(item))
     if action == OPEN_ALERT:
         open_alert(item, store_id, product_id, stock)
     elif action == CLEAR_ALERT:
         clear_alert(store_id, product_id)
 
-    if "demand_p90" in item and "sold_today" in event and is_unusual_demand(
-            int(event["sold_today"]), float(item["demand_p90"]["N"])):
-        flag_unusual_demand(item, event)
+    if "sold_today" in event:
+        threshold, basis = unusual_threshold(item)
+        if threshold is not None and int(event["sold_today"]) > threshold:
+            flag_unusual_demand(item, event, threshold, basis)
 
 
 def handler(event, context):
