@@ -1,6 +1,8 @@
 # HTTP API in front of the ingest and dashboard functions.
-# NOTE: no authentication yet. Cognito (manager / warehouse groups) is the
-# next step; until then the stage is protected only by throttling.
+#
+#   GET /  and  GET /config     public: the dashboard page and its sign-in settings
+#   POST /sales                 the tills; checked against the sales API key in the ingest function
+#   everything else             signed-in users only (Cognito JWT authorizer, see auth.tf)
 
 resource "aws_apigatewayv2_api" "main" {
   name          = "${local.prefix}-api"
@@ -9,7 +11,7 @@ resource "aws_apigatewayv2_api" "main" {
   cors_configuration {
     allow_origins = var.cors_allowed_origins
     allow_methods = ["GET", "POST", "OPTIONS"]
-    allow_headers = ["content-type", "authorization"]
+    allow_headers = ["content-type", "authorization", "x-api-key"]
   }
 }
 
@@ -62,14 +64,39 @@ resource "aws_apigatewayv2_route" "post_sales" {
   target    = "integrations/${aws_apigatewayv2_integration.ingest.id}"
 }
 
+resource "aws_apigatewayv2_authorizer" "cognito" {
+  api_id           = aws_apigatewayv2_api.main.id
+  name             = "cognito"
+  authorizer_type  = "JWT"
+  identity_sources = ["$request.header.Authorization"]
+
+  jwt_configuration {
+    audience = [aws_cognito_user_pool_client.dashboard.id]
+    issuer   = "https://${aws_cognito_user_pool.main.endpoint}"
+  }
+}
+
+# Signed-in users only. The function then checks the user's group per action.
 resource "aws_apigatewayv2_route" "dashboard" {
   for_each = toset([
     "GET /inventory",
     "GET /tasks",
     "GET /sales",
     "GET /forecast",
+    "POST /tasks/{task_id}/approve",
+    "POST /tasks/{task_id}/reject",
     "POST /tasks/{task_id}/complete",
   ])
+  api_id             = aws_apigatewayv2_api.main.id
+  route_key          = each.value
+  target             = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type = "JWT"
+  authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
+}
+
+# Public: the dashboard page itself and the settings it needs to sign in.
+resource "aws_apigatewayv2_route" "public" {
+  for_each  = toset(["GET /", "GET /config"])
   api_id    = aws_apigatewayv2_api.main.id
   route_key = each.value
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"

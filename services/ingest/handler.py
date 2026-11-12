@@ -1,4 +1,5 @@
 """POST /sales: validate a sale and publish it to the events topic."""
+import hmac
 import json
 import os
 import time
@@ -13,6 +14,16 @@ dynamodb = boto3.client("dynamodb")
 TOPIC_ARN = os.environ.get("EVENTS_TOPIC_ARN", "")
 INVENTORY_TABLE = os.environ.get("INVENTORY_TABLE", "")
 MAX_QUANTITY = 1000
+# Shared key for the tills (the simulator). Empty = no check, for local tests.
+SALES_API_KEY = os.environ.get("SALES_API_KEY", "")
+
+
+def authorised(event):
+    """True when the request carries the sales API key (or no key is configured)."""
+    if not SALES_API_KEY:
+        return True
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    return hmac.compare_digest(str(headers.get("x-api-key", "")), SALES_API_KEY)
 
 
 def validate_sale(body):
@@ -64,6 +75,8 @@ def emit_metric(name, store_id):
 
 
 def handler(event, context):
+    if not authorised(event):
+        return response(401, {"error": "missing or invalid x-api-key"})
     try:
         body = json.loads(event.get("body") or "")
     except (TypeError, ValueError):

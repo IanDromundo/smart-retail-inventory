@@ -90,6 +90,22 @@ def test_alert_clears_after_restock():
     assert shortage.decide(300, 80, "OK") == shortage.NO_ACTION
 
 
+def test_snoozed_product_raises_no_new_alert():
+    assert shortage.decide(10, 80, "SNOOZED", snoozed=True) == shortage.NO_ACTION
+    assert shortage.decide(10, 80, "SNOOZED", snoozed=False) == shortage.OPEN_ALERT
+    assert shortage.decide(300, 80, "SNOOZED", snoozed=True) == shortage.CLEAR_ALERT
+    item = {"alert_state": {"S": "SNOOZED"}, "snooze_until": {"N": "1000"}}
+    assert shortage.is_snoozed(item, now=999) and not shortage.is_snoozed(item, now=1001)
+    assert not shortage.is_snoozed({"alert_state": {"S": "LOW"}, "snooze_until": {"N": "1000"}}, now=1)
+
+
+def test_unusual_threshold_prefers_the_forecast():
+    with_forecast = {"demand_p90": {"N": "20"}, "target_stock": {"N": "300"}}
+    assert shortage.unusual_threshold(with_forecast) == (30.0, "forecast")
+    assert shortage.unusual_threshold({"target_stock": {"N": "300"}}) == (150.0, "shelf")
+    assert shortage.unusual_threshold({}) == (None, None)
+
+
 def test_recommended_quantity_fills_to_target():
     assert shortage.recommended_quantity(40, 300) == 260
     assert shortage.recommended_quantity(400, 300) == 0
@@ -111,10 +127,11 @@ def test_history_item_is_deterministic():
 
 # --- api -----------------------------------------------------------------
 
-def test_restock_quantity_prefers_body_then_recommendation():
+def test_restock_quantity_prefers_body_then_approval_then_recommendation():
     task = {"recommended_qty": Decimal("120")}
     assert api.restock_quantity({"quantity": 50}, task) == 50
     assert api.restock_quantity({}, task) == 120
+    assert api.restock_quantity({}, {**task, "approved_qty": Decimal("90")}) == 90
     for bad in (0, -1, 2.5, "10", True, None):
         assert api.restock_quantity({"quantity": bad}, task) is None
 
@@ -128,7 +145,70 @@ def test_unknown_route_is_404():
     assert api.handler({"routeKey": "GET /nope"}, None)["statusCode"] == 404
 
 
+def test_caller_reads_groups_from_the_token_claims():
+    def event(groups):
+        return {"requestContext": {"authorizer": {"jwt": {"claims": {
+            "cognito:groups": groups, "cognito:username": "manager1"}}}}}
+    assert api.caller(event("[managers]")) == ({"managers"}, "manager1")
+    assert api.caller(event("[managers warehouse]"))[0] == {"managers", "warehouse"}
+    assert api.caller(event(["warehouse"]))[0] == {"warehouse"}
+    assert api.caller({}) == (set(), "")
+
+
+def test_roles_are_only_enforced_when_login_is_on(monkeypatch):
+    monkeypatch.setattr(api, "AUTH_REQUIRED", False)
+    assert api.allowed({}, api.MANAGERS)
+    monkeypatch.setattr(api, "AUTH_REQUIRED", True)
+    assert not api.allowed({}, api.MANAGERS)
+    warehouse = {"requestContext": {"authorizer": {"jwt": {"claims": {"cognito:groups": "[warehouse]"}}}}}
+    assert not api.allowed(warehouse, api.MANAGERS)
+    assert api.allowed(warehouse, api.WAREHOUSE, api.MANAGERS)
+    forbidden = api.handler({**warehouse, "routeKey": "POST /tasks/{task_id}/approve",
+                             "pathParameters": {"task_id": "t1"}}, None)
+    assert forbidden["statusCode"] == 403
+
+
+def test_dashboard_page_and_config_are_served(monkeypatch):
+    monkeypatch.setattr(api, "INDEX_HTML", ROOT / "frontend" / "index.html")
+    page = api.handler({"routeKey": "GET /"}, None)
+    assert page["statusCode"] == 200 and page["headers"]["content-type"].startswith("text/html")
+    assert "<title>Smart Retail Inventory</title>" in page["body"]
+    monkeypatch.setattr(api, "USER_POOL_CLIENT_ID", "client-123")
+    config = json.loads(api.handler({"routeKey": "GET /config"}, None)["body"])
+    assert config["userPoolClientId"] == "client-123" and "authRequired" in config
+
+
 # --- simulator and seed --------------------------------------------------
+
+def test_simulator_sends_the_key_and_retries_when_throttled(monkeypatch):
+    import urllib.error
+    calls, waits = [], []
+
+    class Accepted:
+        status = 202
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(request)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError(request.full_url, 503, "throttled", {}, None)
+        return Accepted()
+
+    monkeypatch.setattr(simulate.urllib.request, "urlopen", fake_urlopen)
+    sale = {"store_id": "S01", "product_id": "P001", "quantity": 1}
+    assert simulate.post_sale("https://example.test/", sale, api_key="k-123", sleep=waits.append) == 202
+    assert len(calls) == 3 and len(waits) == 2
+    assert all(c.get_header("X-api-key") == "k-123" for c in calls)
+    assert len({c.data for c in calls}) == 1  # same transaction id on every attempt
+    monkeypatch.setenv("SALES_API_KEY", "from-env")
+    assert simulate.sale_headers()["x-api-key"] == "from-env"
+
+    def always_throttled(request, timeout=None):
+        raise urllib.error.HTTPError(request.full_url, 503, "throttled", {}, None)
+    monkeypatch.setattr(simulate.urllib.request, "urlopen", always_throttled)
+    assert simulate.post_sale("https://example.test", sale, retries=2, sleep=lambda s: None) == 503
+
 
 def test_simulator_only_picks_catalog_entries():
     rng = random.Random(1)

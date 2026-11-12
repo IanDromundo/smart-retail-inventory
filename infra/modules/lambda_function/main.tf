@@ -35,11 +35,32 @@ variable "log_retention_days" {
   default = 14
 }
 
+variable "extra_files" {
+  type        = map(string)
+  default     = {}
+  description = "Extra text files to package next to the handler: name in the zip => path on disk"
+}
+
+locals {
+  # Every source file except caches and hidden files, plus the extra files.
+  source_files = {
+    for f in fileset(var.source_dir, "**") : f => "${var.source_dir}/${f}"
+    if !strcontains(f, "__pycache__") && !startswith(basename(f), ".")
+  }
+  package_files = merge(local.source_files, var.extra_files)
+}
+
 data "archive_file" "package" {
   type        = "zip"
-  source_dir  = var.source_dir
   output_path = "${path.root}/.build/${var.name}.zip"
-  excludes    = ["__pycache__"]
+
+  dynamic "source" {
+    for_each = local.package_files
+    content {
+      filename = source.key
+      content  = file(source.value)
+    }
+  }
 }
 
 data "aws_iam_policy_document" "assume" {

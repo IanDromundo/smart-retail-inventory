@@ -34,3 +34,20 @@ variable "enable_firehose" {
   default     = false
   description = "Stream events to the data lake through Amazon Data Firehose. Needs the Paid plan in the new AWS experience."
 }
+
+variable "enable_simulator" {
+  type        = bool
+  default     = true
+  description = "Run the sales simulator on an EC2 instance (about 0.01 USD per hour while the stack is up)."
+}
+
+variable "simulator_instance_type" {
+  type    = string
+  default = "t3.micro"
+}
+
+variable "reject_snooze_seconds" {
+  type        = number
+  default     = 3600
+  description = "After a manager rejects a restock task, no new alert is raised for this product for this long."
+}

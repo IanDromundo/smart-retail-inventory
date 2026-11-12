@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Smart Retail Inventory</title>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --text:#1c2430; --muted:#667085; --line:#e3e6eb; --accent:#1f5fbf; --low:#b42318; --lowbg:#fdecea; --ok:#12733b; }
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1c2430; --muted:#667085; --line:#e3e6eb; --accent:#1f5fbf; --low:#b42318; --lowbg:#fdecea; --ok:#12733b; --warn:#9a6700; }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#12151a; --card:#1b2028; --text:#e6e9ee; --muted:#98a2b3; --line:#2c333d; --accent:#6ea8ff; --low:#ff8a80; --lowbg:#3a1f1d; --ok:#6fd39a; }
+    :root { --bg:#12151a; --card:#1b2028; --text:#e6e9ee; --muted:#98a2b3; --line:#2c333d; --accent:#6ea8ff; --low:#ff8a80; --lowbg:#3a1f1d; --ok:#6fd39a; --warn:#e3b341; }
   }
   * { box-sizing: border-box; }
   body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
@@ -22,34 +22,60 @@
   td.num { text-align:right; font-variant-numeric:tabular-nums; }
   tr.low td { background:var(--lowbg); }
   .tag { font-size:12px; font-weight:600; }
-  .tag.low { color:var(--low); } .tag.ok { color:var(--ok); } .tag.unusual { color:var(--accent); }
+  .tag.low { color:var(--low); } .tag.ok { color:var(--ok); } .tag.unusual { color:var(--accent); } .tag.snoozed { color:var(--warn); }
   select, input, button { font:inherit; padding:6px 10px; border-radius:7px; border:1px solid var(--line); background:var(--card); color:var(--text); }
   button { background:var(--accent); color:#fff; border-color:var(--accent); cursor:pointer; }
+  button.quiet { background:transparent; color:var(--text); border-color:var(--line); }
   button:disabled { opacity:.5; cursor:default; }
   .muted { color:var(--muted); }
   #status { font-size:13px; }
   input[type=number] { width:80px; }
+  #login { max-width:360px; margin:40px auto; }
+  #login form { display:grid; gap:10px; }
+  #login input { width:100%; }
+  #loginError { color:var(--low); font-size:13px; min-height:18px; }
+  [hidden] { display:none !important; }
 </style>
 </head>
 <body>
 <header>
   <h1>Smart Retail Inventory</h1>
-  <label>View
+  <span id="who" class="muted" hidden></span>
+  <label id="roleLabel" hidden>View
     <select id="role">
       <option value="manager">Manager</option>
       <option value="warehouse">Warehouse</option>
     </select>
   </label>
-  <label>Store <select id="store"><option value="">All</option></select></label>
-  <button id="setApi">Set API URL</button>
+  <label id="storeLabel">Store <select id="store"><option value="">All</option></select></label>
+  <button id="setApi" class="quiet" hidden>Set API URL</button>
+  <button id="signOut" class="quiet" hidden>Sign out</button>
   <span id="status" class="muted"></span>
 </header>
-<main>
-  <section>
-    <h2 id="tasksTitle">Open shortage alerts</h2>
+
+<section id="login" hidden>
+  <h2>Sign in</h2>
+  <form id="loginForm">
+    <input id="username" autocomplete="username" placeholder="Username (manager1 or warehouse1)" required>
+    <input id="password" type="password" autocomplete="current-password" placeholder="Password" required>
+    <button id="loginButton" type="submit">Sign in</button>
+    <div id="loginError" role="alert"></div>
+  </form>
+</section>
+
+<main id="app" hidden>
+  <section id="pendingSection">
+    <h2>Waiting for manager approval</h2>
     <table>
-      <thead><tr><th>Store</th><th>Product</th><th>Stock at alert</th><th>Recommended restock</th><th>Raised</th><th id="actionHead"></th></tr></thead>
-      <tbody id="tasks"></tbody>
+      <thead><tr><th>Store</th><th>Product</th><th>Stock at alert</th><th>Recommended restock</th><th>Raised</th><th>Decision</th></tr></thead>
+      <tbody id="pending"></tbody>
+    </table>
+  </section>
+  <section>
+    <h2 id="approvedTitle">Approved, waiting for delivery</h2>
+    <table>
+      <thead><tr><th>Store</th><th>Product</th><th>Approved quantity</th><th>Approved by</th><th>Approved</th><th id="deliveryHead"></th></tr></thead>
+      <tbody id="approved"></tbody>
     </table>
   </section>
   <section id="inventorySection">
@@ -60,24 +86,79 @@
     </table>
   </section>
 </main>
+
 <script>
 const $ = id => document.getElementById(id);
+
+// Served by the API itself (same address) in AWS; from a laptop the API
+// address is set by hand, as before.
+const local = !location.protocol.startsWith('http') || ['localhost', '127.0.0.1'].includes(location.hostname);
 let api = '';
-try { api = localStorage.getItem('apiUrl') || ''; } catch (e) {}
+if (local) { try { api = localStorage.getItem('apiUrl') || ''; } catch (e) {} } else { api = location.origin; }
+
+let config = null;    // from GET /config
+let session = null;   // {token, user, groups, exp}
+try { session = JSON.parse(sessionStorage.getItem('session') || 'null'); } catch (e) {}
+
+function signedIn() { return session && session.exp * 1000 > Date.now() + 5000; }
+function authOn() { return config && config.authRequired; }
+function role() {
+  if (!authOn()) return $('role').value;
+  return session.groups.includes('managers') ? 'manager' : 'warehouse';
+}
 
 function askApi() {
   const value = prompt('API base URL (terraform output api_url)', api);
   if (value === null) return;
   api = value.trim().replace(/\/$/, '');
   try { localStorage.setItem('apiUrl', api); } catch (e) {}
-  refresh();
+  config = null; start();
 }
 
-async function call(path, options) {
-  const res = await fetch(api + path, options);
+async function call(path, options = {}) {
+  const headers = Object.assign({}, options.headers);
+  if (authOn() && session) headers.authorization = 'Bearer ' + session.token;
+  const res = await fetch(api + path, Object.assign({}, options, {headers}));
+  if (res.status === 401 && authOn()) { signOut(); throw new Error('Please sign in again.'); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  if (!res.ok) throw new Error(data.error || data.message || ('HTTP ' + res.status));
   return data;
+}
+
+async function signIn(username, password) {
+  const res = await fetch('https://cognito-idp.' + config.region + '.amazonaws.com/', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/x-amz-json-1.1',
+              'X-Amz-Target': 'AWSCognitoIdentityProviderService.InitiateAuth'},
+    body: JSON.stringify({AuthFlow: 'USER_PASSWORD_AUTH', ClientId: config.userPoolClientId,
+                          AuthParameters: {USERNAME: username, PASSWORD: password}})
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.AuthenticationResult) throw new Error(data.message || 'Sign-in failed.');
+  const token = data.AuthenticationResult.IdToken;
+  const claims = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+  session = {token, user: claims['cognito:username'] || username,
+             groups: claims['cognito:groups'] || [], exp: claims.exp};
+  try { sessionStorage.setItem('session', JSON.stringify(session)); } catch (e) {}
+}
+
+function signOut() {
+  session = null;
+  try { sessionStorage.removeItem('session'); } catch (e) {}
+  show();
+}
+
+function show() {
+  const needLogin = authOn() && !signedIn();
+  $('login').hidden = !needLogin;
+  $('app').hidden = !config || needLogin;
+  $('setApi').hidden = !local;
+  $('roleLabel').hidden = !config || authOn();
+  $('storeLabel').hidden = !config || needLogin;
+  $('signOut').hidden = !(authOn() && signedIn());
+  $('who').hidden = !(authOn() && signedIn());
+  if (authOn() && signedIn()) $('who').textContent = session.user + ' (' + role() + ')';
+  if (needLogin) $('status').textContent = '';
 }
 
 function cell(text, cls) {
@@ -85,6 +166,35 @@ function cell(text, cls) {
   td.textContent = text;
   if (cls) td.className = cls;
   return td;
+}
+
+function emptyRow(body, text) {
+  const tr = document.createElement('tr');
+  const td = cell(text, 'muted'); td.colSpan = 7;
+  tr.append(td); body.append(tr);
+}
+
+function actionButton(label, quiet, run) {
+  const btn = document.createElement('button');
+  btn.textContent = label;
+  if (quiet) btn.className = 'quiet';
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try { await run(); document.activeElement.blur(); refresh(); }
+    catch (e) { alert(e.message); btn.disabled = false; }
+  };
+  return btn;
+}
+
+function post(taskId, action, payload) {
+  return call('/tasks/' + encodeURIComponent(taskId) + '/' + action, {
+    method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(payload)});
+}
+
+function qtyInput(value) {
+  const qty = document.createElement('input');
+  qty.type = 'number'; qty.min = 1; qty.value = value;
+  return qty;
 }
 
 function renderInventory(items) {
@@ -100,11 +210,13 @@ function renderInventory(items) {
   body.replaceChildren();
   items.filter(i => !select.value || i.store_id === select.value).forEach(i => {
     const low = i.alert_state === 'LOW';
+    const snoozed = i.alert_state === 'SNOOZED';
     const unusual = i.anomaly_date === new Date().toISOString().slice(0, 10);
     const rate = Number(i.forecast_daily) || 0;
     const tr = document.createElement('tr');
-    if (low) tr.className = 'low';
-    const state = cell(low ? 'LOW' : 'OK', 'tag ' + (low ? 'low' : 'ok'));
+    if (low || snoozed) tr.className = 'low';
+    const state = cell(low ? 'LOW' : snoozed ? 'LOW · snoozed' : 'OK',
+                       'tag ' + (low ? 'low' : snoozed ? 'snoozed' : 'ok'));
     if (unusual) {
       const flag = document.createElement('span');
       flag.className = 'tag unusual';
@@ -119,60 +231,90 @@ function renderInventory(items) {
   });
 }
 
-function renderTasks(items) {
-  const warehouse = $('role').value === 'warehouse';
-  $('tasksTitle').textContent = warehouse ? 'Restock tasks' : 'Open shortage alerts';
-  $('actionHead').textContent = warehouse ? 'Received' : '';
-  $('inventorySection').hidden = warehouse;
-  const body = $('tasks');
+function renderPending(items) {
+  const body = $('pending');
   // Keep the row being edited so polling does not wipe a typed quantity.
   if (body.contains(document.activeElement)) return;
   body.replaceChildren();
   const store = $('store').value;
   const rows = items.filter(t => !store || t.store_id === store);
-  if (!rows.length) {
-    const tr = document.createElement('tr');
-    const td = cell('Nothing open.', 'muted'); td.colSpan = 6;
-    tr.append(td); body.append(tr); return;
-  }
+  if (!rows.length) { emptyRow(body, 'Nothing waiting.'); return; }
   rows.forEach(t => {
     const tr = document.createElement('tr');
     tr.append(cell(t.store_id), cell(t.product_name || t.product_id), cell(t.stock_at_alert, 'num'),
               cell(t.recommended_qty + ' units', 'num'), cell(new Date(t.created_at).toLocaleTimeString()));
     const action = document.createElement('td');
+    const qty = qtyInput(t.recommended_qty);
+    action.append(qty, ' ',
+      actionButton('Approve', false, () => post(t.task_id, 'approve', {quantity: parseInt(qty.value, 10)})), ' ',
+      actionButton('Reject', true, () => post(t.task_id, 'reject', {})));
+    tr.append(action); body.append(tr);
+  });
+}
+
+function renderApproved(items, warehouse) {
+  $('approvedTitle').textContent = warehouse ? 'Restock tasks to deliver' : 'Approved, waiting for delivery';
+  $('deliveryHead').textContent = warehouse ? 'Received' : '';
+  const body = $('approved');
+  if (body.contains(document.activeElement)) return;
+  body.replaceChildren();
+  const store = $('store').value;
+  const rows = items.filter(t => !store || t.store_id === store);
+  if (!rows.length) { emptyRow(body, 'Nothing to deliver.'); return; }
+  rows.forEach(t => {
+    const tr = document.createElement('tr');
+    tr.append(cell(t.store_id), cell(t.product_name || t.product_id), cell(t.approved_qty + ' units', 'num'),
+              cell(t.approved_by || '–'), cell(t.approved_at ? new Date(t.approved_at).toLocaleTimeString() : '–'));
+    const action = document.createElement('td');
     if (warehouse) {
-      const qty = document.createElement('input');
-      qty.type = 'number'; qty.min = 1; qty.value = t.recommended_qty;
-      const btn = document.createElement('button');
-      btn.textContent = 'Mark restocked';
-      btn.onclick = async () => {
-        btn.disabled = true;
-        try {
-          await call('/tasks/' + encodeURIComponent(t.task_id) + '/complete', {
-            method: 'POST', headers: {'content-type': 'application/json'},
-            body: JSON.stringify({quantity: parseInt(qty.value, 10)}) });
-          qty.blur(); refresh();
-        } catch (e) { alert(e.message); btn.disabled = false; }
-      };
-      action.append(qty, ' ', btn);
+      const qty = qtyInput(t.approved_qty);
+      action.append(qty, ' ',
+        actionButton('Mark delivered', false, () => post(t.task_id, 'complete', {quantity: parseInt(qty.value, 10)})));
     }
     tr.append(action); body.append(tr);
   });
 }
 
 async function refresh() {
-  if (!api) { $('status').textContent = 'Set the API URL to start.'; return; }
+  if (!config || (authOn() && !signedIn())) { show(); return; }
+  const warehouse = role() === 'warehouse';
+  $('pendingSection').hidden = warehouse;
+  $('inventorySection').hidden = warehouse;
   try {
-    const [inv, tasks] = await Promise.all([call('/inventory'), call('/tasks?status=OPEN')]);
-    renderInventory(inv.items); renderTasks(tasks.items);
+    const [inv, open, approved] = await Promise.all([
+      call('/inventory'), call('/tasks?status=OPEN'), call('/tasks?status=APPROVED')]);
+    renderInventory(inv.items);
+    if (!warehouse) renderPending(open.items);
+    renderApproved(approved.items, warehouse);
     $('status').textContent = 'Updated ' + new Date().toLocaleTimeString();
   } catch (e) { $('status').textContent = 'Error: ' + e.message; }
 }
 
+async function start() {
+  $('setApi').hidden = !local;
+  if (!api) { $('status').textContent = 'Set the API URL to start.'; return; }
+  try {
+    const res = await fetch(api + '/config');
+    config = res.ok ? await res.json() : {authRequired: false};
+  } catch (e) { $('status').textContent = 'Error: ' + e.message; return; }
+  show(); refresh();
+}
+
+$('loginForm').onsubmit = async event => {
+  event.preventDefault();
+  $('loginError').textContent = ''; $('loginButton').disabled = true;
+  try {
+    await signIn($('username').value.trim(), $('password').value);
+    $('password').value = '';
+    show(); refresh();
+  } catch (e) { $('loginError').textContent = e.message; }
+  $('loginButton').disabled = false;
+};
 $('setApi').onclick = askApi;
+$('signOut').onclick = signOut;
 $('role').onchange = refresh;
 $('store').onchange = refresh;
-refresh();
+start();
 setInterval(refresh, 3000);
 </script>
 </body>

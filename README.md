@@ -13,7 +13,10 @@ simulator / dashboard
                         |-- stock_updated ------> SQS -> shortage Lambda  -> task + SNS alert email
                         '-- sale, sale_rejected -> SQS -> history Lambda   -> DynamoDB (sales)
                         '-- sale, rejected, restock -> Firehose -> S3 data lake -> Athena
-  api Lambda <-- GET /inventory, /tasks, /sales, /forecast; POST /tasks/{id}/complete (publishes restock)
+  api Lambda <-- GET / (dashboard page), /inventory, /tasks, /sales, /forecast
+                 POST /tasks/{id}/approve | reject | complete (complete publishes restock)
+  Cognito user pool --> JWT authorizer on the dashboard routes; POST /sales needs the sales API key
+  EC2 simulator (Systems Manager) --> POST /sales
 
   S3 data lake -> ml/forecast.py -> SageMaker DeepAR -> forecast table + reorder points in DynamoDB
 ```
@@ -28,14 +31,21 @@ Every queue has a dead-letter queue and two alarms. Every Lambda has its own IAM
 | Inventory consumer: idempotent, no negative stock | done |
 | Shortage consumer: one alert per shortage, restock task | done (fixed reorder point) |
 | Sales history | done |
-| Dashboard API and web page (manager / warehouse views) | done, no login yet |
+| Dashboard API and web page (manager / warehouse views) | done |
+| Login with Cognito (managers / warehouse), JWT authorizer, role checks | done, tested on AWS (11 Nov) |
+| Manager approval step: approve or reject, then warehouse delivers | done, tested on AWS (11 Nov) |
+| Dashboard served by the API itself (HTTPS, nothing to configure) | done, tested on AWS (11 Nov) |
+| Sales API key for the tills; simulator retries throttled requests | done, tested on AWS (11 Nov) |
+| Simulator on EC2, started through Systems Manager | done, tested on AWS (11 Nov): 150 of 150 sales accepted |
+| Unusual-demand alert without a forecast (half a shelf in a day) | done, unit-tested |
+| Demo reset script | done, unit-tested |
 | CloudWatch dashboard, DLQ and backlog alarms, X-Ray tracing | done |
 | Terraform modules, remote state, CI checks | done |
 | Data lake: Firehose to S3, Glue table, Athena workgroup and saved queries | done, not yet run on AWS; Firehose off by default (Paid plan only) |
 | Demand forecast: DeepAR training + batch forecast, scored against a naive baseline | done, SageMaker calls not yet run on AWS |
 | Forecast-driven reorder point, restock quantity and days of cover | done |
 | Unusual-demand detection (daily sales vs forecast P90) | done |
-| Cognito login, EC2-hosted simulator, scheduled forecast run, deploy from CI | next |
+| Scheduled forecast run, deploy from CI (plan on PR, apply on release) | next |
 
 ## Layout
 
@@ -47,10 +57,12 @@ infra/
   envs/dev/   the dev environment
 ml/           forecast.py: demand forecast pipeline
 simulator/    sales generator and history backfill (standard library only)
-scripts/      seed.py loads the catalog into DynamoDB
+scripts/      seed.py loads the catalog; reset_demo.py resets a demo; run_demo.sh sends a burst
 data/         catalog.json: stores and products
-frontend/     index.html dashboard
+frontend/     index.html dashboard (packaged into the api Lambda and served at GET /)
 tests/        unit tests + full flow against an in-memory AWS
+Report/       project report, slides, architecture diagram and their generators (Report/source)
+proof/        demo test and screenshot plan
 ```
 
 ## Run the tests (no AWS account needed)
@@ -93,7 +105,14 @@ Amazon Data Firehose (live streaming of events into the data lake) is only avail
 .venv/bin/python scripts/seed.py --table sri-dev-inventory
 ```
 
-5. Open `frontend/index.html`, click **Set API URL** and paste the `api_url` output.
+5. Open the `api_url` output in a browser: the dashboard is served there. Sign in as `manager1` or
+   `warehouse1`; the passwords are generated on every deploy:
+
+```bash
+terraform -chdir=infra/envs/dev output -json demo_logins
+```
+
+The full demo procedure is in [DEMO.md](DEMO.md).
 
 ## Forecast
 
@@ -127,16 +146,16 @@ Re-running `seed.py` resets stock and the forecast-based levels; run the forecas
 Steady background traffic:
 
 ```bash
-python3 simulator/simulate.py live --api <api_url> --rate 2 --duration 120
+SALES_API_KEY="$(terraform -chdir=infra/envs/dev output -raw sales_api_key)" python3 simulator/simulate.py live --api "$(terraform -chdir=infra/envs/dev output -raw api_url)" --rate 2 --duration 120
 ```
 
 The proposal's scenario, 100 purchases in one store:
 
 ```bash
-python3 simulator/simulate.py burst --api <api_url> --store S01 --product P005 --count 150
+scripts/run_demo.sh S01 P005 150
 ```
 
-Stock falls on the dashboard, one alert email arrives, the manager sees the recommended restock, and in the Warehouse view "Mark restocked" raises the stock again. Re-run `seed.py` to reset.
+Stock falls on the dashboard, a Low stock and an Unusual demand email arrive, the manager approves the recommended restock, and the warehouse user's "Mark delivered" raises the stock again. `scripts/run_demo.sh` runs the burst on the EC2 simulator (`MODE=local` runs it from your laptop). Reset with `.venv/bin/python scripts/reset_demo.py`.
 
 ## Tear down
 
@@ -146,7 +165,9 @@ terraform -chdir=infra/envs/dev destroy
 
 ## Known limits
 
-- The API has no authentication yet, only throttling. Do not leave it deployed unattended.
+- Login, roles, the approval and reject steps, the sales key and the EC2 burst were tested on the real account: through the API on 11 Nov, and by hand through the dashboard on 12 Nov (sign-in as both users, both alert emails received). The test plan is in `proof/README.md`.
+- Demo passwords and the sales API key are generated by Terraform and stored in its state (private, encrypted bucket). A production system would use Secrets Manager and real user accounts.
+- The sales API key is one shared key for all tills.
 - The forecast is trained on simulated history, so it learns the simulator's own patterns. Real sales data would be harder.
 - The forecast runs when someone starts the script; it is not scheduled yet.
 - The DeepAR path and the Firehose/Athena resources are validated but have not run against a real account.
