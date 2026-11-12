@@ -8,16 +8,33 @@ teardown about 3 minutes (120 resources).
 
 ## 0. Once per Terminal window
 
+Go to your copy of the repository and tell the tools which AWS sign-in to use. Replace
+`<your-profile>` with the profile name you chose when you connected your laptop to the
+AWS project (Ian's is `IANcli`):
+
 ```bash
-cd "$HOME/Desktop/ESADE/7th_semester/Cloud Solutions/2/Project/smart-retail-inventory"
-export AWS_PROFILE=IANcli
+cd path/to/smart-retail-inventory
+export AWS_PROFILE=<your-profile>
 ```
 
 If a command says your session expired, sign in again (a browser opens):
 
 ```bash
-aws login --profile IANcli
+aws login --profile <your-profile>
 ```
+
+### First time on this laptop
+
+1. Install the tools: Terraform 1.10 or later, Python 3, git and the AWS CLI.
+2. Set up Python: `python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt`
+3. Point Terraform at the team's shared state. Create `infra/envs/dev/backend.hcl` by copying
+   `backend.hcl.example` next to it, with the bucket set to `sri-tfstate-591697680238`. Then run
+   `terraform -chdir=infra/envs/dev init -backend-config=backend.hcl`
+4. Optional, for the alert emails: create `infra/envs/dev/terraform.tfvars` containing
+   `alert_email = "you@example.com"`. Without it the system works but sends no emails.
+
+Only one person deploys at a time, and there is only one system: if a teammate has already
+deployed, skip step 1 below and just print the address and logins.
 
 ## 1. Bring it up (15 minutes before presenting)
 
@@ -117,7 +134,7 @@ terraform -chdir=infra/envs/dev destroy
 | Dashboard shows the sign-in form again | The session lasts one hour; sign in again |
 | "your role may not do this" | You are signed in as the other user: managers approve, warehouse delivers |
 | No alert email | The subscription was not confirmed after this deploy, or check spam |
-| `ExpiredToken` / "session expired" in the Terminal | `aws login --profile IANcli` |
+| `ExpiredToken` / "session expired" in the Terminal | `aws login --profile <your-profile>` |
 | `run_demo.sh` fails right after a deploy | The EC2 instance needs a minute or two to register with Systems Manager. Wait, or use `MODE=local scripts/run_demo.sh` |
 | Python script: "Missing Dependency ... botocore[crt]" | `.venv/bin/pip install -r requirements-dev.txt` |
 | Stock does not reach the expected number | Wait a minute; retries are still running |

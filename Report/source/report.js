@@ -251,9 +251,9 @@ body.push(
   H2("5.3 Data model (DynamoDB)"),
   table(["Table", "Holds", "Written by"], [
     ["`sri-dev-inventory`", "Stock, reorder point, target stock, alert state (OK, LOW or SNOOZED)", "inventory, shortage, api, reset script, forecast"],
-    ["`sri-dev-idempotency`", "Ids of sales already processed (the duplicate guard)", "inventory"],
+    ["`sri-dev-idempotency`", "Ids of sales already processed (the duplicate guard); entries expire automatically", "inventory"],
     ["`sri-dev-tasks`", "Restock tasks and their state: OPEN → APPROVED → DONE, or REJECTED", "shortage, api"],
-    ["`sri-dev-sales`", "Sales history for the dashboard (expires automatically)", "history"],
+    ["`sri-dev-sales`", "Sales history for the dashboard, accepted and rejected sales", "history"],
     ["`sri-dev-demand`", "Units sold per product per day", "inventory"],
     ["`sri-dev-forecast`", "P10 / P50 / P90 demand forecast per day", "forecast script"],
   ], [2.4, 4.4, 2.6]),

@@ -61,7 +61,8 @@ scripts/      seed.py loads the catalog; reset_demo.py resets a demo; run_demo.s
 data/         catalog.json: stores and products
 frontend/     index.html dashboard (packaged into the api Lambda and served at GET /)
 tests/        unit tests + full flow against an in-memory AWS
-Report/       project report, slides, architecture diagram and their generators (Report/source)
+Report/       project report, flow report (how one run works, step by step), slides, architecture diagram,
+              possible improvements, and their generators (Report/source)
 proof/        demo test and screenshot plan
 ```
 
