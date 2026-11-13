@@ -59,3 +59,13 @@ output "athena_workgroup" {
 output "glue_database" {
   value = aws_glue_catalog_database.lake.name
 }
+
+output "history_bucket" {
+  value       = local.history_bucket
+  description = "Sales history and models for the nightly forecast (created by infra/bootstrap)"
+}
+
+output "forecast_workflow_arn" {
+  value       = aws_sfn_state_machine.forecast.arn
+  description = "Nightly forecast workflow. Start it by hand with scripts/run_forecast.sh"
+}

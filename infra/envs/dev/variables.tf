@@ -51,3 +51,44 @@ variable "reject_snooze_seconds" {
   default     = 3600
   description = "After a manager rejects a restock task, no new alert is raised for this product for this long."
 }
+
+variable "history_bucket" {
+  type        = string
+  default     = ""
+  description = "Bucket with the sales history and models, created by infra/bootstrap. Empty = sri-history-<account id>."
+}
+
+variable "forecast_image" {
+  type        = string
+  default     = "662702820516.dkr.ecr.eu-north-1.amazonaws.com/sagemaker-scikit-learn:1.2-1-cpu-py3"
+  description = "SageMaker scikit-learn container for the nightly forecast. The registry account differs per Region."
+}
+
+variable "forecast_instance_type" {
+  type        = string
+  default     = "ml.t3.medium"
+  description = "Machine for the nightly SageMaker processing job."
+}
+
+variable "forecast_schedule" {
+  type        = string
+  default     = "cron(0 20 * * ? *)"
+  description = "When the nightly forecast runs, in forecast_timezone."
+}
+
+variable "forecast_timezone" {
+  type    = string
+  default = "Europe/Madrid"
+}
+
+variable "forecast_use_scheduler" {
+  type        = bool
+  default     = true
+  description = "true = EventBridge Scheduler (time-zone aware). false = EventBridge rule on forecast_schedule_utc."
+}
+
+variable "forecast_schedule_utc" {
+  type        = string
+  default     = "cron(0 19 * * ? *)"
+  description = "Only used when forecast_use_scheduler is false. 19:00 UTC is 20:00 in Madrid in winter."
+}

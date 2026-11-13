@@ -157,6 +157,7 @@ resource "aws_cloudwatch_dashboard" "main" {
           metrics = [
             ["SmartRetail", "ForecastMAE"],
             ["SmartRetail", "BaselineMAE"],
+            ["SmartRetail", "LiveForecastMAE"],
           ]
         }
       },

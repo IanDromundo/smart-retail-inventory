@@ -110,6 +110,25 @@ To show step 8 from the Terminal (expect `401`):
 curl -s -o /dev/null -w "%{http_code}\n" "$(terraform -chdir=infra/envs/dev output -raw api_url)/inventory"
 ```
 
+## Optional: the nightly forecast (about 5 more minutes)
+
+The forecast normally runs by itself at 20:00. To show it in a demo, start it by hand after the burst:
+
+```bash
+scripts/run_forecast.sh
+```
+
+While it runs, show these in the AWS console:
+
+1. **Step Functions** → State machines → `sri-dev-nightly-forecast` → the running execution: three boxes turn green one by one.
+2. **SageMaker** → Processing → Processing jobs: the job that retrains the model.
+3. **EventBridge** → Scheduler → Schedules: `sri-dev-nightly-forecast`, every day at 20:00.
+
+When it finishes, the dashboard's "Forecast / day", "Days of cover" and "High-demand risk" columns are filled in.
+What to say: "Every evening the system adds the day's sales to its history, retrains the model and predicts tomorrow."
+
+The history bucket must exist and hold the base history first; see "Nightly forecast" in the README.
+
 ## 3. Reset between rehearsals
 
 One command restores all stock, deletes every task and clears today's sales counters:

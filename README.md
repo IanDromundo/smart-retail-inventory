@@ -39,23 +39,26 @@ Every queue has a dead-letter queue and two alarms. Every Lambda has its own IAM
 | Simulator on EC2, started through Systems Manager | done, tested on AWS (11 Nov): 150 of 150 sales accepted |
 | Unusual-demand alert without a forecast (half a shelf in a day) | done, unit-tested |
 | Demo reset script | done, unit-tested |
+| Nightly forecast job: EventBridge schedule (20:00) → Step Functions → SageMaker (linear + logistic regression) → forecast on the dashboard | done, tested on AWS (13 Nov): one full run in about 5 minutes |
 | CloudWatch dashboard, DLQ and backlog alarms, X-Ray tracing | done |
 | Terraform modules, remote state, CI checks | done |
 | Data lake: Firehose to S3, Glue table, Athena workgroup and saved queries | done, not yet run on AWS; Firehose off by default (Paid plan only) |
 | Demand forecast: DeepAR training + batch forecast, scored against a naive baseline | done, SageMaker calls not yet run on AWS |
 | Forecast-driven reorder point, restock quantity and days of cover | done |
 | Unusual-demand detection (daily sales vs forecast P90) | done |
-| Scheduled forecast run, deploy from CI (plan on PR, apply on release) | next |
+| Deploy from CI (plan on PR, apply on release) | next |
 
 ## Layout
 
 ```
-services/     one folder per Lambda (handler.py)
+services/     one folder per Lambda (handler.py); forecast/ runs around the nightly SageMaker job
 infra/
   bootstrap/  creates the Terraform state bucket (run once)
   modules/    lambda_function, queue_consumer
   envs/dev/   the dev environment
-ml/           forecast.py: demand forecast pipeline
+ml/           forecast.py: DeepAR forecast pipeline (run by hand)
+              nightly_train.py: linear + logistic regression, run every evening inside SageMaker
+              prepare_history.py: builds the base sales history from the Kaggle dataset
 simulator/    sales generator and history backfill (standard library only)
 scripts/      seed.py loads the catalog; reset_demo.py resets a demo; run_demo.sh sends a burst
 data/         catalog.json: stores and products
@@ -141,6 +144,38 @@ It prints the model's error next to the naive baseline ("same weekday last week"
 The shortage Lambda reads those values, so alerts and restock quantities follow the forecast with no redeploy. If SageMaker quota is not available yet, add `--model naive --source s3` to run the same pipeline with the baseline as the forecast.
 
 Re-running `seed.py` resets stock and the forecast-based levels; run the forecast again afterwards.
+
+## Nightly forecast
+
+Every day at 20:00 (Europe/Madrid) an EventBridge schedule starts a Step Functions workflow:
+
+1. **Collect:** the `forecast` function saves today's sales per product to the history in S3, and measures how far yesterday's forecast was from what was sold.
+2. **Train and predict:** a SageMaker job (`ml/nightly_train.py`, scikit-learn container) retrains two models on the whole history: a **linear regression** for the units each product will sell tomorrow, and a **logistic regression** for the probability that tomorrow is a high-demand day (more than 20% above the recent average).
+3. **Load:** the function stores the predictions; the dashboard shows them as "Forecast / day", "Days of cover" and "High-demand risk".
+
+If a step fails, an email goes out through the alerts topic. "Learning" means retraining: each evening the history contains one more day.
+
+One-time setup, by one person, for the whole team:
+
+```bash
+terraform -chdir=infra/bootstrap apply
+```
+
+This adds the bucket `sri-history-<account id>`, which keeps the history and the models when the dev stack is destroyed. Then load the base history, built from the Kaggle "Store Sales" dataset (download it from Kaggle first; it is not in this repository):
+
+```bash
+.venv/bin/python ml/prepare_history.py --kaggle ../store-sales-time-series-forecasting --bucket sri-history-<account id>
+```
+
+Run the job now instead of waiting for 20:00 (about five minutes):
+
+```bash
+scripts/run_forecast.sh
+```
+
+On the real Kaggle history the linear model's average error is 3.9 units a day, against 4.7 for the naive baseline "same weekday last week".
+
+Limits: the job only runs while the stack is deployed; sales after 20:00 are counted the next time the job runs for that day; days without any sales add nothing to the history; this project's SageMaker limits allow no CPU machines for training jobs, so the model is trained in a SageMaker processing job (`ml.t3.medium`).
 
 ## Demo
 

@@ -58,3 +58,41 @@ resource "aws_s3_bucket_public_access_block" "state" {
 output "state_bucket" {
   value = aws_s3_bucket.state.bucket
 }
+
+# Sales history and trained models for the nightly forecast. It lives here, not
+# in an environment, so it survives `terraform destroy` of the dev stack: the
+# model can only learn from yesterday if yesterday is still there.
+resource "aws_s3_bucket" "history" {
+  bucket = "sri-history-${data.aws_caller_identity.current.account_id}"
+}
+
+resource "aws_s3_bucket_versioning" "history" {
+  bucket = aws_s3_bucket.history.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+# Accepted risk (Trivy AWS-0132): encrypted with S3-managed keys (SSE-S3). The
+# bucket holds simulated and public-dataset sales figures only.
+#trivy:ignore:AWS-0132
+resource "aws_s3_bucket_server_side_encryption_configuration" "history" {
+  bucket = aws_s3_bucket.history.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "history" {
+  bucket                  = aws_s3_bucket.history.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+output "history_bucket" {
+  value = aws_s3_bucket.history.bucket
+}

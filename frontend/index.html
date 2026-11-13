@@ -81,7 +81,7 @@
   <section id="inventorySection">
     <h2>Stock levels</h2>
     <table>
-      <thead><tr><th>Store</th><th>Product</th><th>Stock</th><th>Reorder point</th><th>Forecast / day</th><th>Days of cover</th><th>State</th></tr></thead>
+      <thead><tr><th>Store</th><th>Product</th><th>Stock</th><th>Reorder point</th><th>Forecast / day</th><th>Days of cover</th><th>High-demand risk</th><th>State</th></tr></thead>
       <tbody id="inventory"></tbody>
     </table>
   </section>
@@ -170,7 +170,7 @@ function cell(text, cls) {
 
 function emptyRow(body, text) {
   const tr = document.createElement('tr');
-  const td = cell(text, 'muted'); td.colSpan = 7;
+  const td = cell(text, 'muted'); td.colSpan = 8;
   tr.append(td); body.append(tr);
 }
 
@@ -226,7 +226,8 @@ function renderInventory(items) {
     tr.append(cell(i.store_id), cell(i.name || i.product_id), cell(i.stock, 'num'),
               cell(i.reorder_point, 'num'),
               cell(rate ? rate.toFixed(1) : '–', 'num'),
-              cell(rate ? (i.stock / rate).toFixed(1) : '–', 'num'), state);
+              cell(rate ? (i.stock / rate).toFixed(1) : '–', 'num'),
+              cell(i.high_demand_prob === undefined ? '–' : Math.round(i.high_demand_prob * 100) + '%', 'num'), state);
     body.append(tr);
   });
 }
